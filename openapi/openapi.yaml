@@ -1,0 +1,332 @@
+openapi: 3.0.3
+info:
+  title: AI agent code sandbox
+  version: 1.0.0
+  description: |
+    Two endpoints over one sandbox.
+
+    - `POST /executions` runs Python code directly in a fresh, locked-down container.
+    - `POST /tasks` gives a task to an AI agent. The agent may write Python and run it
+      through the same sandbox, read the output and then answer.
+
+    The sandbox enforces its limits whatever the agent decides. Sandbox outcomes
+    (errors, timeouts, output over the limit) are results, not HTTP errors.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: executions
+    description: Run code in the sandbox directly, without AI
+  - name: tasks
+    description: Give a task to the AI agent
+  - name: status
+    description: Whether the sandbox and the agent are ready
+paths:
+  /status:
+    get:
+      tags: [status]
+      operationId: getStatus
+      summary: Readiness of the sandbox and the agent
+      description: Cheap to call; the UI polls it. Says nothing secret (no key, no paths).
+      responses:
+        '200':
+          description: Current status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+  /executions:
+    post:
+      tags: [executions]
+      operationId: createExecution
+      summary: Run Python code in a fresh sandbox container
+      description: |
+        Runs the code with `python3` (standard library only) in a new container that has
+        no network, a read-only root filesystem, a small writable `/tmp`, a non-root user,
+        no capabilities, and CPU, memory, process, time and output limits. The container
+        is removed afterwards. Waits up to 30 s for a free slot when 4 runs are already active.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionRequest'
+            example:
+              code: "print(sum(range(10)))"
+      responses:
+        '200':
+          description: The code ran. Check `status` for how it ended.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionResult'
+        '400':
+          description: Invalid request, for example empty code or code over 20 KB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: |
+            The sandbox cannot run code right now: the container runtime is missing or
+            unreachable, the image is not available yet, or no slot freed up within 30 s.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /tasks:
+    post:
+      tags: [tasks]
+      operationId: createTask
+      summary: Give a task to the AI agent
+      description: |
+        Synchronous. The agent decides whether to answer directly, run code, or refuse.
+        It may run code several times (at most 5 model responses) within a 120 s deadline.
+        The response holds the answer, the agent's decision and a trace of every execution.
+        Problems on the model's side end the task with a status, not an HTTP error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskRequest'
+            example:
+              prompt: "How many primes are there below one million?"
+      responses:
+        '200':
+          description: The task ended. Check `status` for how.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskResponse'
+        '400':
+          description: Invalid request, for example an empty prompt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: |
+            The agent is not configured: no `ANTHROPIC_API_KEY` is set. The sandbox itself
+            (`POST /executions`) works without a key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  schemas:
+    ExecutionRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 20480
+          description: Python 3 source code, at most 20 KB (UTF-8). Passed to the interpreter on stdin.
+    ExecutionStatus:
+      type: string
+      enum: [OK, ERROR, TIMEOUT, LIMIT_EXCEEDED]
+      description: |
+        - `OK`: exit code 0.
+        - `ERROR`: non-zero exit code (exception, killed for using too much memory, ...).
+        - `TIMEOUT`: still running after 10 s and killed. Wins over `LIMIT_EXCEEDED`.
+        - `LIMIT_EXCEEDED`: printed more than 64 KB (stdout + stderr) and killed. Output is kept up to the limit.
+    ExecutionResult:
+      type: object
+      required: [status, stdout, stderr, durationMs, truncated]
+      properties:
+        status:
+          $ref: '#/components/schemas/ExecutionStatus'
+        stdout:
+          type: string
+        stderr:
+          type: string
+        exitCode:
+          type: integer
+          format: int32
+          nullable: true
+          description: Process exit code; null when the run was killed before it exited.
+        durationMs:
+          type: integer
+          format: int64
+          description: Wall time from container start to the end of the run.
+        truncated:
+          type: boolean
+          description: True when output was cut at the 64 KB limit.
+    TaskRequest:
+      type: object
+      required: [prompt]
+      properties:
+        prompt:
+          type: string
+          minLength: 1
+          maxLength: 4000
+    TaskStatus:
+      type: string
+      enum: [COMPLETED, REFUSED, ITERATION_LIMIT, DEADLINE_EXCEEDED, MODEL_ERROR]
+      description: |
+        - `COMPLETED`: the agent gave a final answer.
+        - `REFUSED`: the agent called `refuse`, or the model itself declined for safety reasons.
+        - `ITERATION_LIMIT`: the 5th model response still asked to run code; it was not run.
+        - `DEADLINE_EXCEEDED`: the task took longer than 120 s; the running model call and container were stopped.
+        - `MODEL_ERROR`: the model API failed, ran out of tokens, or returned an answer that does not match the schema.
+    Decision:
+      type: string
+      enum: [CODE, DIRECT, REFUSED]
+      description: |
+        - `CODE`: the agent asked to run code at least once.
+        - `DIRECT`: the agent answered without ever asking to run code.
+        - `REFUSED`: the agent declined the task.
+    TaskResponse:
+      type: object
+      required: [status, model, reason, trace]
+      properties:
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        decision:
+          allOf:
+            - $ref: '#/components/schemas/Decision'
+          nullable: true
+          description: Null when the task ended before the agent decided.
+        model:
+          type: string
+          description: The model that ran the agent, for example `claude-haiku-5-5`.
+        answer:
+          type: string
+          nullable: true
+          description: The final answer; null unless `status` is `COMPLETED`.
+        reason:
+          type: string
+          description: |
+            Why the task ended this way: the agent's own reason for its answer or refusal,
+            or a system-generated reason naming the status.
+        trace:
+          type: array
+          description: Every tool call the agent made, in order.
+          items:
+            $ref: '#/components/schemas/TraceStep'
+        modelCalls:
+          type: array
+          description: |
+            Every call to the model API, raw: the exact JSON request body (system prompt, tools,
+            the whole conversation so far) and the model's exact JSON response. For transparency
+            and debugging. The API key is sent in an HTTP header and never appears here.
+          items:
+            $ref: '#/components/schemas/ModelCall'
+    TraceStep:
+      type: object
+      required: [iteration, tool]
+      properties:
+        iteration:
+          type: integer
+          format: int32
+          description: Which model response (1 to 5) asked for this call.
+        tool:
+          type: string
+          description: The tool the agent called, for example `execute_code`.
+        code:
+          type: string
+          nullable: true
+          description: The code the agent asked to run, for `execute_code`.
+        result:
+          allOf:
+            - $ref: '#/components/schemas/ExecutionResult'
+          nullable: true
+          description: The sandbox result, when the code ran.
+        error:
+          type: string
+          nullable: true
+          description: Why the call did not run (unknown tool, code over 20 KB, sandbox unavailable, ...). Also sent back to the model.
+    ModelCall:
+      type: object
+      required: [iteration, request]
+      properties:
+        iteration:
+          type: integer
+          format: int32
+          description: Which model response (1 to 5) this call produced.
+        request:
+          type: string
+          description: The JSON request body sent to the model API.
+        response:
+          type: string
+          nullable: true
+          description: The JSON response body, or the API's error body if the call failed.
+    Status:
+      type: object
+      required: [sandbox, agent]
+      properties:
+        sandbox:
+          $ref: '#/components/schemas/SandboxStatus'
+        agent:
+          $ref: '#/components/schemas/AgentStatus'
+    SandboxStatus:
+      type: object
+      required: [state, message, runtime, image, maxConcurrent, limits]
+      properties:
+        state:
+          type: string
+          enum: [STARTING, READY, UNAVAILABLE]
+        message:
+          type: string
+          description: What the sandbox is doing, or why it cannot run code.
+        runtime:
+          type: string
+          description: The container CLI, e.g. `podman`.
+        image:
+          type: string
+        maxConcurrent:
+          type: integer
+          format: int32
+        limits:
+          $ref: '#/components/schemas/Limits'
+    Limits:
+      type: object
+      required: [timeoutSeconds, memory, cpus, pids, outputBytes, codeBytes]
+      properties:
+        timeoutSeconds:
+          type: integer
+          format: int32
+        memory:
+          type: string
+          example: 256m
+        cpus:
+          type: string
+          example: "0.5"
+        pids:
+          type: integer
+          format: int32
+        outputBytes:
+          type: integer
+          format: int32
+        codeBytes:
+          type: integer
+          format: int32
+    AgentStatus:
+      type: object
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+          description: False when no ANTHROPIC_API_KEY is set; POST /tasks then answers 503.
+        model:
+          type: string
+          nullable: true
+          description: The model id when enabled.
+        maxIterations:
+          type: integer
+          format: int32
+        deadlineSeconds:
+          type: integer
+          format: int32
+    Error:
+      type: object
+      required: [status, error, message]
+      properties:
+        status:
+          type: integer
+          format: int32
+        error:
+          type: string
+        message:
+          type: string

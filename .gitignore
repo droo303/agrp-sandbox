@@ -1,0 +1,21 @@
+# Build output
+target/
+out/
+build/
+*.class
+*.log
+
+# IDEs and OS
+.idea/
+*.iml
+.vscode/
+.metals/
+.bloop/
+.DS_Store
+
+# Frontend tooling, if ever used
+node_modules/
+
+# Secrets: the Anthropic API key lives in the environment, never in the repo
+.env
+.env.*
