@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent sandbox architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#ffffff, #0c1013);
+    --surface: light-dark(#f5f7f8, #12181c);
+    --raised: light-dark(#ffffff, #171e23);
+    --ink: light-dark(#101418, #e7ecef);
+    --muted: light-dark(#59626c, #96a1ab);
+    --line: light-dark(#c9d0d6, #34404a);
+    --soft: light-dark(#dce1e5, #262f36);
+    --accent: light-dark(#0a6b69, #45b9ae);
+    --accent-bg: light-dark(#e2f1ef, #0f2a28);
+    --warn: light-dark(#8a5d00, #e4ae3d);
+    --warn-bg: light-dark(#fcf1d6, #2c2209);
+    --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 15.5px/1.55 var(--sans); overflow-x: clip; }
+  .band { padding-left: max(4vw, 16px); padding-right: max(4vw, 16px); }
+  .inner { max-width: 1400px; margin: 0 auto; }
+  code { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+  a { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .top { border-bottom: 1px solid var(--soft); padding-top: 20px; padding-bottom: 18px; }
+  .top .inner { display: flex; flex-wrap: wrap; gap: 12px 32px; align-items: center; justify-content: space-between; }
+  h1 { font-size: clamp(24px, 2.6vw, 32px); line-height: 1.1; margin: 0; font-weight: 700; letter-spacing: -0.015em; }
+  .promise { margin: 4px 0 0; color: var(--muted); font-size: 16px; }
+  .back { font-weight: 600; text-decoration: none; border: 1px solid var(--soft); border-radius: 10px; padding: 9px 14px; }
+  .back:hover { border-color: var(--accent); }
+
+  .page { display: grid; gap: 28px; padding-top: 28px; padding-bottom: 56px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  @media (min-width: 1040px) { .page { grid-template-columns: minmax(0, 1fr) 360px; } .panel { position: sticky; top: 16px; } }
+
+  /* Diagram */
+  .diagram { position: relative; display: grid; column-gap: clamp(14px, 3vw, 44px); row-gap: 92px; padding: 26px 20px 24px;
+             grid-template-columns: minmax(0, .85fr) minmax(0, 1fr) minmax(0, 1fr); }
+  svg.wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 1; }
+  .zone { border: 1.5px dashed var(--line); border-radius: 16px; margin: -18px -14px; position: relative; z-index: 0; }
+  .zone > span { position: absolute; top: -11px; left: 14px; background: var(--bg); padding: 0 8px; font-size: 13px; color: var(--muted); font-weight: 500; }
+  #z-pod > span, #z-net > span { top: auto; bottom: -11px; }
+  #z-app { grid-column: 2 / 4; grid-row: 3 / 6; background: light-dark(#fafbfb, #0f1417); }
+  #z-pod { grid-column: 2 / 4; grid-row: 6; }
+  #z-net { grid-column: 1; grid-row: 4; margin-right: 96px; }
+  .node { position: relative; z-index: 2; background: var(--raised); border: 1.5px solid var(--line); border-radius: 12px; padding: 11px 13px;
+          cursor: default; transition: border-color .15s, opacity .15s, box-shadow .15s; outline-offset: 3px; }
+  .node b { display: block; font-size: 15px; line-height: 1.25; }
+  .node small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.35; margin-top: 3px; }
+  .node.person { border-radius: 999px; text-align: center; justify-self: center; padding: 10px 22px; }
+  .node.ext { border-color: light-dark(#b98a2e, #8a6a2a); }
+  .node.cont { background: light-dark(#fffaf0, #1c1a14); border-color: light-dark(#d9b46a, #6b5a33); }
+  .node.cont.ghost { border-style: dashed; opacity: .75; }
+  #n-user { grid-column: 2; grid-row: 1; }
+  #n-dev { grid-column: 3; grid-row: 1; }
+  #n-ui { grid-column: 2; grid-row: 2; }
+  #n-rest { grid-column: 2 / 4; grid-row: 3; }
+  #n-agent { grid-column: 2; grid-row: 4; }
+  #n-claude { grid-column: 1; grid-row: 4; margin-right: 110px; }
+  #n-sandbox { grid-column: 2 / 4; grid-row: 5; }
+  .conts { grid-column: 2 / 4; grid-row: 6; display: flex; gap: 12px; position: relative; z-index: 2; }
+  .conts .node { flex: 1; }
+  .conts .node:not(:first-child) { flex: .55; }
+
+  .wire { fill: none; stroke: var(--line); stroke-width: 2; transition: stroke .15s, opacity .15s; }
+  .wire.dash { stroke-dasharray: 5 5; }
+  .tag { position: absolute; z-index: 3; transform: translate(-50%, -50%); background: var(--bg); border: 1px solid var(--soft);
+         border-radius: 7px; padding: 2px 8px; font-size: 12px; line-height: 1.35; color: var(--muted); white-space: nowrap;
+         cursor: default; transition: color .15s, border-color .15s, opacity .15s; }
+  .tag code { font-size: 11.5px; }
+  @media (max-width: 700px) { .tag.h { max-width: none; white-space: nowrap; } }
+
+  .diagram.focus .node, .diagram.focus .tag, .diagram.focus .wire { opacity: .28; }
+  .diagram.focus .on { opacity: 1 !important; }
+  .node.on { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-bg); }
+  .tag.on { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .wire.on { stroke: var(--accent); stroke-width: 2.5; }
+  #arrow path { fill: var(--line); }
+  #arrow-on path { fill: var(--accent); }
+
+  /* Details panel */
+  .panel { background: var(--surface); border: 1px solid var(--soft); border-radius: 14px; padding: 18px 20px; }
+  .panel .kind { font-size: 13px; color: var(--muted); margin: 0; }
+  .panel h2 { font-size: 21px; line-height: 1.2; margin: 2px 0 10px; }
+  .panel p { margin: 0 0 10px; }
+  .panel ul { margin: 0 0 12px; padding-left: 18px; }
+  .panel li { margin-bottom: 4px; }
+  .panel .src { font-size: 13px; color: var(--muted); border-top: 1px solid var(--soft); padding-top: 10px; margin-top: 4px; }
+  .live { display: inline-block; font-size: 11.5px; font-weight: 600; color: var(--accent); background: var(--accent-bg); border-radius: 5px; padding: 0 6px; margin-left: 4px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 30px; font-size: 13px; color: var(--muted); }
+  .legend i { display: inline-block; width: 22px; height: 0; border-top: 2px solid var(--line); vertical-align: middle; margin-right: 6px; }
+  .legend i.d { border-top-style: dashed; }
+
+  @media (max-width: 700px) {
+    .diagram { row-gap: 84px; padding: 24px 6px 12px; column-gap: 10px; grid-template-columns: minmax(0, .8fr) minmax(0, 1fr) minmax(0, 1fr); }
+    #n-claude { margin-right: 26px; }
+    #z-net { margin-right: 18px; }
+    #n-c3, .tag.short-hide { display: none; }
+    .conts { gap: 8px; }
+    .node { padding: 8px 9px; }
+    .node b { font-size: 13.5px; }
+    .node small { display: none; }
+    .tag { font-size: 11px; padding: 1px 6px; white-space: normal; text-align: center; max-width: 34vw; }
+    .zone > span { font-size: 11.5px; white-space: nowrap; left: 6px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<header class="band top">
+  <div class="inner">
+    <div>
+      <h1>How the agent sandbox is built</h1>
+      <p class="promise">Top to bottom: who calls what. Hover over any box or arrow to see what it does and what it guarantees.</p>
+    </div>
+    <a class="back" href="/">← Back to the app</a>
+  </div>
+</header>
+
+<main class="band">
+  <div class="inner page">
+    <div>
+      <div class="diagram" id="diagram">
+        <svg class="wires" id="wires" aria-hidden="true">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>
+            <marker id="arrow-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>
+          </defs>
+        </svg>
+        <div class="zone" id="z-app"><span>Spring Boot app, one JVM on your machine</span></div>
+        <div class="zone" id="z-pod"><span>Rootless Podman, one container per run</span></div>
+        <div class="zone" id="z-net"><span>Over the internet</span></div>
+
+        <div class="node person" id="n-user" tabindex="0"><b>You</b></div>
+        <div class="node person" id="n-dev" tabindex="0"><b>Developer or tests</b></div>
+        <div class="node" id="n-ui" tabindex="0"><b>Web UI</b><small>Static HTML and JS</small></div>
+        <div class="node" id="n-rest" tabindex="0"><b>REST layer</b><small>Generated from openapi.yaml</small></div>
+        <div class="node" id="n-agent" tabindex="0"><b>Agent loop</b><small>Max 5 model responses, 120 s</small></div>
+        <div class="node ext" id="n-claude" tabindex="0"><b>Claude API</b><small id="claude-model">Anthropic</small></div>
+        <div class="node" id="n-sandbox" tabindex="0"><b>Sandbox service</b><small>Max 4 runs at once, knows nothing about AI</small></div>
+        <div class="conts">
+          <div class="node cont" id="n-c1" tabindex="0"><b>Container</b><small>python:3.12-slim, no network</small></div>
+          <div class="node cont ghost" id="n-c2" tabindex="0"><b>Container</b></div>
+          <div class="node cont ghost" id="n-c3" tabindex="0"><b>Container</b></div>
+        </div>
+      </div>
+      <div class="legend"><span><i></i>call or data flow</span><span><i class="d"></i>more runs in parallel</span><span>Amber: outside our control (Claude, the code)</span></div>
+    </div>
+
+    <aside class="panel" id="panel" aria-live="polite"></aside>
+  </div>
+</main>
+
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const LIVE = { model: "claude-haiku-5-5", timeout: 10, memory: "256m", cpus: "0.5", pids: 64, output: 64, code: 20, slots: 4, iterations: 5, deadline: 120, enabled: null };
+
+// What each box and arrow is. Shown in the side panel on hover, focus or tap.
+const INFO = {
+  "n-user": { kind: "Person", title: "You", text: "Use the web UI: give the agent a task, or run code in the sandbox directly." },
+  "n-dev": { kind: "Person or script", title: "Developer or tests", text: "Call the API directly with curl or from the tests. Running code needs no AI and no API key.",
+    list: () => ["<code>POST /executions</code> works with no key", "48 tests drive the real sandbox, and a scripted model stands in for Claude"] },
+  "n-ui": { kind: "Frontend", title: "Web UI", text: "One static page, no build step and no framework, served by the same app.",
+    list: () => ["Shows every model call and every run, with the raw JSON", "Treats all server output as untrusted: it is inserted as text, never as HTML"],
+    src: "src/main/resources/static/index.html" },
+  "n-rest": { kind: "Spring MVC", title: "REST layer", text: "The contract came first: openapi.yaml is written by hand, and the Java interfaces are generated from it at build time. Controllers only implement them.",
+    list: () => ["<code>POST /tasks</code>, <code>POST /executions</code>, <code>GET /status</code>", "Invalid input → 400; sandbox or agent unavailable → 503", "Generator: openapi-generator 7.28.0, spring, interface only"],
+    src: "openapi/openapi.yaml · web/*Controller.java" },
+  "n-agent": { kind: "Our Java code", title: "Agent loop", text: "Talks to Claude and runs the tools Claude asks for. Claude never runs anything itself: this loop decides what happens.",
+    list: () => [`At most ${LIVE.iterations} model responses and ${LIVE.deadline} s per task`,
+      "Safety refusal or the refuse tool → REFUSED",
+      "Tool calls → run one by one; results go back as tool_result",
+      "No tool calls → parse the final JSON {answer, reason}",
+      "Out of tokens → MODEL_ERROR; nothing runs"],
+    src: "agent/AgentService.java · TaskProgress.java" },
+  "n-claude": { kind: "External, Anthropic", title: "Claude API", text: "Decides whether to answer, write code or refuse. It only ever sends text back: tool calls are requests, not actions.",
+    list: () => [`Model: <code>${LIVE.model}</code> <span class="live">live</span>`,
+      LIVE.enabled === false ? "Off right now: no ANTHROPIC_API_KEY set" : "Called with the Anthropic Java SDK 3.25.0",
+      "Two strict tools: <code>execute_code(code)</code>, <code>refuse(reason)</code>",
+      "Final answer forced into a JSON schema {answer, reason}",
+      "The API key goes only to the SDK, in an HTTP header"],
+    src: "agent/ClaudeModel.java · AgentConfig.java" },
+  "n-sandbox": { kind: "Our Java code", title: "Sandbox service", text: "Runs untrusted Python in a fresh container and reports what happened. It does not know or care whether the code came from Claude.",
+    list: () => [`At most ${LIVE.slots} runs at once; waits up to 30 s for a slot, then 503`,
+      `Code up to ${LIVE.code} KB; output capped at ${LIVE.output} KB (then killed)`,
+      `Killed after ${LIVE.timeout} s <span class="live">live</span>`,
+      "Statuses: OK, ERROR, TIMEOUT, LIMIT_EXCEEDED",
+      "Starts the container CLI with an allowlisted environment, so the API key never reaches it"],
+    src: "sandbox/SandboxService.java · ContainerRuntime.java" },
+  "n-c1": { kind: "Untrusted code runs here", title: "Container", text: "A fresh container for every run, removed afterwards. The code arrives on stdin and runs as python3 -.",
+    list: () => ["No network", "Read-only filesystem; only /tmp is writable (16 MB)", "Runs as nobody, all capabilities dropped",
+      `${LIVE.memory.replace(/m$/i, " MB")} memory, ${LIVE.cpus} CPU, ${LIVE.pids} processes <span class="live">live</span>`,
+      "No host files and no host environment variables"],
+    src: "Image: docker.io/library/python:3.12-slim" },
+};
+INFO["n-c2"] = INFO["n-c3"] = { ...INFO["n-c1"], text: "Other runs at the same time, each in its own container. They cannot see each other." };
+
+// Arrows. x: which box's centre the line runs through. kind: "v" (down) or "h" (across, both ways).
+const EDGES = [
+  { id: "e-ui", from: "n-user", to: "n-ui", x: "n-ui", tag: "browser",
+    info: { kind: "Arrow", title: "You → Web UI", text: "You open the page in a browser; it is served by the same app." } },
+  { id: "e-http", from: "n-ui", to: "n-rest", x: "n-ui", tag: "JSON over HTTP",
+    info: { kind: "Arrow", title: "Web UI → REST layer", text: "Plain JSON requests to our own API, same origin.",
+      list: () => ["<code>POST /tasks</code> {prompt}", "<code>POST /executions</code> {code}", "<code>GET /status</code> every 15 s"] } },
+  { id: "e-dev", from: "n-dev", to: "n-rest", x: "n-dev", tag: "POST /executions",
+    info: { kind: "Arrow", title: "Developer → REST layer", text: "The sandbox is usable and testable on its own, with no AI." } },
+  { id: "e-task", from: "n-rest", to: "n-agent", x: "n-agent", tag: "/tasks",
+    info: { kind: "Arrow", title: "REST layer → Agent loop", text: "A task: a prompt of 1 to 4000 characters. The call is synchronous: the response carries the answer, the decision, every tool call and every raw model call." } },
+  { id: "e-exec", from: "n-rest", to: "n-sandbox", x: "n-dev", tag: "/executions, no AI",
+    info: { kind: "Arrow", title: "REST layer → Sandbox service", text: "Code you send directly goes straight to the sandbox. The agent loop and Claude are not involved." } },
+  { id: "e-model", from: "n-agent", to: "n-claude", kind: "h", tag: "messages API",
+    info: { kind: "Arrow, both ways", title: "Agent loop ⇄ Claude API", text: "One round trip per iteration. Each request carries everything: Claude keeps no memory between calls.",
+      list: () => ["Sent: system prompt, the two tools, the whole conversation so far", "Back: tool_use blocks (asks to run code or refuse), or the final JSON answer",
+        "Every request and reply is shown raw in the UI"] } },
+  { id: "e-tool", from: "n-agent", to: "n-sandbox", x: "n-agent", tag: "execute_code",
+    info: { kind: "Arrow", title: "Agent loop → Sandbox service", text: "When Claude asks for execute_code, the loop passes the code to the sandbox like any other client would. The agent has no special access.",
+      list: () => ["Back: status, stdout, stderr, exit code, duration", "Sent to Claude as a tool_result in the next call", "A sandbox problem becomes a tool error Claude can read"] } },
+  ...["n-c1", "n-c2", "n-c3"].map((c, i) => ({ id: "e-run" + i, from: "n-sandbox", to: c, x: c, dash: i > 0, tag: i === 0 ? "podman run, code on stdin" : null,
+    info: { kind: "Arrow", title: "Sandbox service → Container", text: "Starts a container, writes the code to its stdin, collects the output, then kills and removes it.",
+      list: () => [`The ${LIVE.timeout} s timeout includes the container start`, "Kill + remove also on timeout, overflow or a cancelled task", "Leftover containers are cleaned up at startup"] } })),
+];
+
+const diagram = $("diagram"), svg = $("wires"), NS = "http://www.w3.org/2000/svg";
+const tags = {}, paths = {};
+for (const e of EDGES) {
+  const p = document.createElementNS(NS, "path");
+  p.setAttribute("class", "wire" + (e.dash ? " dash" : ""));
+  svg.append(p);
+  paths[e.id] = p;
+  if (e.tag) {
+    const t = document.createElement("span");
+    t.className = "tag";
+    t.tabIndex = 0;
+    t.textContent = e.tag;
+    if (e.kind === "h") t.classList.add("h");
+    t.dataset.edge = e.id;
+    diagram.append(t);
+    tags[e.id] = t;
+  }
+}
+
+const narrow = () => matchMedia("(max-width: 700px)").matches;
+function draw() {
+  const box = diagram.getBoundingClientRect();
+  const r = (id) => {
+    const b = $(id).getBoundingClientRect();
+    return { l: b.left - box.left, r: b.right - box.left, t: b.top - box.top, b: b.bottom - box.top,
+             cx: (b.left + b.right) / 2 - box.left, cy: (b.top + b.bottom) / 2 - box.top };
+  };
+  for (const e of EDGES) {
+    if (!$(e.from).offsetParent || !$(e.to).offsetParent) { paths[e.id].setAttribute("d", ""); continue; }
+    const a = r(e.from), b = r(e.to);
+    let d, mx, my;
+    if (e.kind === "h") {
+      const y = a.cy;
+      d = `M${a.l - 2},${y} L${b.r + 2},${y}`;
+      mx = (a.l + b.r) / 2; my = narrow() ? y - 26 : y;
+    } else {
+      const x = r(e.x).cx;
+      d = `M${x},${a.b} L${x},${b.t - 2}`;
+      mx = x; my = (a.b + b.t) / 2;
+    }
+    const p = paths[e.id];
+    p.setAttribute("d", d);
+    const marker = p.classList.contains("on") ? "url(#arrow-on)" : "url(#arrow)";
+    p.setAttribute("marker-end", marker);
+    if (e.kind === "h") p.setAttribute("marker-start", marker); else p.removeAttribute("marker-start");
+    if (tags[e.id]) { tags[e.id].style.left = mx + "px"; tags[e.id].style.top = my + "px"; }
+  }
+}
+const resizer = new ResizeObserver(draw);
+resizer.observe(diagram);
+document.fonts && document.fonts.ready.then(draw);
+
+// Highlight one box or arrow and what it touches; show its details.
+function show(key) {
+  for (const n of diagram.querySelectorAll(".on")) n.classList.remove("on");
+  const edge = EDGES.find(e => e.id === key);
+  let info;
+  if (!key) {
+    diagram.classList.remove("focus");
+    info = { kind: "How to read this", title: "Hover over any box or arrow",
+      text: "Every request starts at the top. Tasks go through the agent loop, which talks to Claude and asks the sandbox to run code. Code you run directly skips the AI entirely.",
+      list: () => ["Our code: the REST layer, the agent loop, the sandbox service", "Not trusted: Claude's output and the code it writes", "The only thing that runs code: a locked-down container"] };
+  } else {
+    diagram.classList.add("focus");
+    const lit = new Set([key]);
+    if (edge) { lit.add(edge.from); lit.add(edge.to); }
+    else for (const e of EDGES) if (e.from === key || e.to === key) { lit.add(e.id); lit.add(e.from); lit.add(e.to); }
+    for (const id of lit) {
+      if ($(id)) $(id).classList.add("on");
+      if (paths[id]) paths[id].classList.add("on");
+      if (tags[id]) tags[id].classList.add("on");
+    }
+    info = edge ? edge.info : INFO[key];
+  }
+  const panel = $("panel");
+  // INFO is fixed text written in this file; live values come from /status and are numbers or ids.
+  panel.innerHTML = `<p class="kind">${info.kind}</p><h2>${info.title}</h2><p>${info.text}</p>`
+    + (info.list ? `<ul>${info.list().map(li => `<li>${li}</li>`).join("")}</ul>` : "")
+    + (info.src ? `<p class="src">Source: <code>${info.src}</code></p>` : "");
+  draw();
+}
+
+let pinned = null;
+for (const n of diagram.querySelectorAll(".node, .tag")) {
+  const key = n.dataset.edge || n.id;
+  n.addEventListener("mouseenter", () => show(key));
+  n.addEventListener("mouseleave", () => show(pinned));
+  n.addEventListener("focus", () => show(key));
+  n.addEventListener("click", (ev) => { pinned = pinned === key ? null : key; show(pinned || key); ev.stopPropagation(); });
+}
+document.addEventListener("click", () => { pinned = null; show(null); });
+
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+fetch("/status").then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then(s => {
+  const l = s.sandbox.limits;
+  Object.assign(LIVE, { timeout: +l.timeoutSeconds, memory: esc(l.memory), cpus: esc(l.cpus), pids: +l.pids,
+    output: Math.round(l.outputBytes / 1024), code: Math.round(l.codeBytes / 1024), slots: +s.sandbox.maxConcurrent,
+    iterations: +s.agent.maxIterations || LIVE.iterations, deadline: +s.agent.deadlineSeconds || LIVE.deadline, enabled: !!s.agent.enabled });
+  if (s.agent.model) LIVE.model = esc(s.agent.model);
+  $("claude-model").textContent = s.agent.enabled ? s.agent.model : "Off: no API key";
+  show(pinned);
+}).catch(() => {});
+
+show(null);
+}
+</script>
+</body>
+</html>

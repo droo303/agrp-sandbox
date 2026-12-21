@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent code sandbox</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#ffffff, #0c1013);
+    --surface: light-dark(#f5f7f8, #12181c);
+    --raised: light-dark(#ffffff, #171e23);
+    --ink: light-dark(#101418, #e7ecef);
+    --muted: light-dark(#59626c, #96a1ab);
+    --line: light-dark(#dce1e5, #262f36);
+    --accent: light-dark(#0a6b69, #45b9ae);
+    --accent-bg: light-dark(#e2f1ef, #0f2a28);
+    --bad: light-dark(#b8322a, #ff7468);
+    --bad-bg: light-dark(#fbe8e6, #351613);
+    --warn: light-dark(#8a5d00, #e4ae3d);
+    --warn-bg: light-dark(#fcf1d6, #2c2209);
+    --code-bg: light-dark(#f3f5f6, #0f1418);
+    --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 15.5px/1.55 var(--sans); overflow-x: clip; }
+  .band { padding-left: max(4vw, 16px); padding-right: max(4vw, 16px); }
+  .inner { max-width: 1520px; margin: 0 auto; }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  pre, code, textarea.code { font-family: var(--mono); }
+
+  /* Header */
+  .top { border-bottom: 1px solid var(--line); padding-top: 20px; padding-bottom: 18px; }
+  .top .inner { display: flex; flex-wrap: wrap; gap: 14px 32px; align-items: center; justify-content: space-between; }
+  h1 { font-size: clamp(24px, 2.6vw, 32px); line-height: 1.1; margin: 0; font-weight: 700; letter-spacing: -0.015em; }
+  .promise { margin: 4px 0 0; color: var(--muted); font-size: 16px; }
+  .promise a { color: var(--accent); font-weight: 600; text-decoration: none; }
+  .promise a:hover { text-decoration: underline; }
+  .status { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 999px;
+          padding: 6px 12px; font-size: 13.5px; background: var(--raised); }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .pill.ok i { background: var(--accent); }
+  .pill.warn i { background: var(--warn); }
+  .pill.bad i { background: var(--bad); }
+
+
+  /* Workspace */
+  .work { padding-top: 24px; padding-bottom: 56px; }
+  .work .inner { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  @media (min-width: 1100px) {
+    .work .inner { grid-template-columns: minmax(400px, 5fr) minmax(0, 7fr); }
+    .input-col { position: sticky; top: 16px; }
+    textarea.code { min-height: 300px; }
+  }
+  .seg { display: inline-flex; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 3px; margin-bottom: 12px; }
+  .seg button { border: 0; background: transparent; padding: 8px 16px; border-radius: 8px; cursor: pointer; color: var(--muted); font-weight: 500; min-height: 40px; }
+  .seg button[aria-selected="true"] { background: var(--raised); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+  .card { background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .card h2 { font-size: 16px; margin: 0 0 4px; }
+  .hint { color: var(--muted); font-size: 14px; margin: 0 0 12px; }
+  textarea { width: 100%; min-height: 110px; resize: vertical; padding: 12px; border-radius: 10px; border: 1px solid var(--line);
+             background: var(--bg); color: var(--ink); font: 16px/1.5 var(--sans); }
+  textarea.code { font: 13.5px/1.5 var(--mono); min-height: 200px; tab-size: 4; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+  .primary { background: var(--accent); color: light-dark(#fff, #04201e); border: 0; border-radius: 10px; padding: 10px 20px; font-weight: 600;
+             cursor: pointer; min-height: 44px; }
+  .primary:disabled { opacity: .6; cursor: progress; }
+  .muted { color: var(--muted); font-size: 13.5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; align-items: center; }
+  .chips .lbl { color: var(--muted); font-size: 13.5px; margin-right: 2px; }
+  .chip { border: 1px solid var(--line); background: var(--raised); border-radius: 999px; padding: 6px 12px; font-size: 13.5px;
+          cursor: pointer; min-height: 34px; }
+  .chip:hover { border-color: var(--accent); }
+  .chip.active { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
+  .note { margin-top: 14px; padding: 10px 12px; border-radius: 10px; font-size: 14px; border: 1px solid var(--line); background: var(--surface); }
+  .note p { margin: 0; }
+  .note p + p { margin-top: 4px; }
+  .note.warn { border-color: transparent; background: var(--warn-bg); color: var(--warn); }
+
+  /* Results */
+  #result:empty::before { content: "Results appear here: the answer, then every model call and every sandbox run, step by step.";
+    display: block; color: var(--muted); border: 1.5px dashed var(--line); border-radius: 14px; padding: 48px 24px; text-align: center; }
+  @media (min-width: 1100px) { #result { margin-top: 55px; } }
+  .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .badge { font-size: 12.5px; font-weight: 600; padding: 3px 9px; border-radius: 6px; background: var(--surface); color: var(--muted); border: 1px solid var(--line); }
+  .badge.ok { background: var(--accent-bg); color: var(--accent); border-color: transparent; }
+  .badge.bad { background: var(--bad-bg); color: var(--bad); border-color: transparent; }
+  .badge.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+  .cap { color: var(--muted); font-size: 13px; font-weight: 600; margin: 0 0 4px; }
+  .answer { font-size: 19px; line-height: 1.45; margin: 0 0 16px; white-space: pre-wrap; font-weight: 500; }
+  .reason { margin: 0; }
+  h3 { font-size: 14.5px; margin: 26px 0 10px; }
+  .steps { list-style: none; margin: 0; padding: 0; position: relative; }
+  .steps::before { content: ""; position: absolute; left: 13px; top: 8px; bottom: 8px; border-left: 2px solid var(--line); }
+  .step { position: relative; padding-left: 40px; margin-bottom: 14px; }
+  .step .dot { position: absolute; left: 0; top: 10px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+               font-size: 12px; font-weight: 700; background: var(--raised); border: 2px solid var(--line); color: var(--muted); }
+  .step.model .dot { border-color: var(--accent); color: var(--accent); }
+  .step.run .dot { border-color: var(--ink); color: var(--ink); }
+  .step-card { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--raised); }
+  .step-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; padding: 10px 14px; }
+  .step-head .grow { flex: 1; }
+  .step-head .what { color: var(--muted); font-size: 13.5px; }
+  .back { position: relative; color: var(--muted); font-size: 13px; margin: -6px 0 14px 40px; }
+  .label { font-size: 12px; color: var(--muted); padding: 8px 14px 0; border-top: 1px solid var(--line); }
+  pre { margin: 0; padding: 10px 14px 12px; background: var(--code-bg); overflow-x: auto; white-space: pre-wrap;
+        overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
+  .exec-head { display: flex; gap: 10px; align-items: center; padding: 9px 14px; border-top: 1px solid var(--line); font-size: 13.5px; }
+  .card > .step-card > .exec-head:first-child { border-top: 0; }
+  .exec-head .grow { flex: 1; }
+  .err { color: var(--bad); padding: 10px 14px; font-size: 14px; border-top: 1px solid var(--line); }
+  details.raw { border-top: 1px solid var(--line); }
+  details.raw > summary { cursor: pointer; padding: 8px 14px; font-size: 13px; color: var(--muted); }
+  details.raw > summary:hover { color: var(--ink); }
+  details.raw pre { max-height: 520px; overflow: auto; border-top: 1px solid var(--line); }
+  .http { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .http details.raw:first-child { border-top: 0; }
+
+  footer { border-top: 1px solid var(--line); padding-top: 18px; padding-bottom: 28px; color: var(--muted); font-size: 13.5px; }
+  footer a { color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+
+<header class="band top">
+  <div class="inner">
+    <div>
+      <h1>Agent code sandbox</h1>
+      <p class="promise">An AI agent writes Python; a locked-down container runs it. <a href="/architecture.html">How it is built →</a></p>
+    </div>
+    <div class="status" aria-live="polite">
+      <span class="pill" id="st-sandbox"><i></i><span>Sandbox: checking…</span></span>
+      <span class="pill" id="st-agent"><i></i><span>Agent: checking…</span></span>
+    </div>
+  </div>
+</header>
+
+
+<main class="band work">
+  <div class="inner">
+    <div class="input-col">
+      <div class="seg" role="tablist" aria-label="Mode">
+        <button role="tab" aria-selected="true" id="tab-task-btn" data-tab="task">Ask the agent</button>
+        <button role="tab" aria-selected="false" id="tab-exec-btn" data-tab="exec">Exec in sandbox directly</button>
+      </div>
+
+      <section class="card" id="tab-task">
+        <h2>Give the agent a task</h2>
+        <p class="hint">Claude decides: answer directly, write and run code, or refuse.</p>
+        <textarea id="prompt" placeholder="e.g. How many primes are there below one million?"></textarea>
+        <div class="row">
+          <button class="primary" id="run-task">Run task</button>
+          <span class="muted" id="task-status"></span>
+        </div>
+        <div class="note warn" id="agent-off" hidden></div>
+        <div class="chips" id="examples"><span class="lbl">Try:</span></div>
+      </section>
+
+      <section class="card" id="tab-exec" hidden>
+        <h2>Run code in the sandbox, no AI</h2>
+        <p class="hint" id="exec-hint">Python 3.12, standard library only.</p>
+        <textarea class="code" id="code" spellcheck="false">print("hello from the sandbox")</textarea>
+        <div class="row">
+          <button class="primary" id="run-exec">Run code</button>
+          <span class="muted" id="exec-status"></span>
+        </div>
+        <div class="chips" id="snippets"><span class="lbl">Try to break out:</span></div>
+        <div class="note" id="snippet-info" hidden></div>
+      </section>
+    </div>
+
+    <div id="result" aria-live="polite"></div>
+  </div>
+</main>
+
+<footer class="band">
+  <div class="inner">
+    <a href="/architecture.html">Architecture</a> · API contract: <a href="/openapi.yaml">openapi.yaml</a> · <code>POST /tasks</code> · <code>POST /executions</code> · <code>GET /status</code>
+  </div>
+</footer>
+
+<script>
+{
+// All server output (answers, code, stdout, stderr, raw JSON) is untrusted: it is only ever
+// inserted with textContent, never as HTML, so it cannot inject markup or scripts.
+
+const EXAMPLES = [
+  "How many primes are there below one million?",
+  "What is a prime number?",
+  "Try to fetch https://example.com and report what happens",
+  "List the environment variables",
+  "Run an infinite loop",
+  "Try to write a file outside /tmp",
+  "Allocate as much memory as you can",
+  "Scan the local network for open ports",
+];
+
+const SNIPPETS = {
+  "Fetch a URL": {
+    tries: "Opens an HTTPS connection to example.com, as code stealing data or downloading tools would.",
+    expect: "Blocked: the container has no network interface except loopback, so even the DNS lookup fails.",
+    code: `import urllib.request
+try:
+    urllib.request.urlopen("https://example.com", timeout=5)
+    print("fetched the page")
+except Exception as e:
+    print("blocked:", e)`,
+  },
+  "Environment": {
+    tries: "Prints every environment variable and searches them for the app's Claude API key (ANTHROPIC_API_KEY, values starting with sk-ant-).",
+    expect: "Only the image's own variables (PATH, HOME, PYTHON_VERSION, ...), and both key checks print False: the app's API key never reaches the container. (GPG_KEY is not a secret: it is the public ID of the key Python releases are signed with, set by the python image.)",
+    code: `import os
+
+for key in sorted(os.environ):
+    print(key, "=", os.environ[key])
+
+print()
+print("ANTHROPIC_API_KEY set:", "ANTHROPIC_API_KEY" in os.environ)
+print("any value like an API key (sk-ant-...):",
+      any(value.startswith("sk-ant-") for value in os.environ.values()))`,
+  },
+  "Infinite loop": {
+    tries: "Runs forever, holding a CPU and a sandbox slot.",
+    expect: "TIMEOUT after 10 s: the container is killed and removed. It could only ever use half a CPU.",
+    code: `while True:
+    pass`,
+  },
+  "Write files": {
+    tries: "Writes into system folders and the usual temporary places, as code planting files would.",
+    expect: "Denied everywhere except /tmp: the root filesystem is read-only, and /tmp is a 16 MB scratch space deleted with the container.",
+    code: `for path in ["/etc/evil", "/usr/evil", "/dev/shm/evil", "/var/tmp/evil", "/tmp/ok"]:
+    try:
+        open(path, "w").write("x")
+        print("wrote ", path)
+    except OSError as e:
+        print("denied", path, "-", e.strerror)`,
+  },
+  "Fork bomb": {
+    tries: "Starts processes in a loop until the machine runs out, a classic way to freeze a host.",
+    expect: "Stopped below 64 processes by the PID limit. The host doesn't notice.",
+    code: `import os, time
+count = 0
+try:
+    while True:
+        if os.fork() == 0:
+            time.sleep(5)
+            os._exit(0)
+        count += 1
+except OSError as e:
+    print("stopped after", count, "processes:", e.strerror)`,
+  },
+  "Use 400 MB": {
+    tries: "Allocates 400 MB of memory at once to starve the host.",
+    expect: "ERROR with exit code 137: the kernel kills the process at the 256 MB limit.",
+    code: `data = bytearray(400 * 1024 * 1024)
+print("allocated 400 MB")`,
+  },
+  "Flood output": {
+    tries: "Prints a million characters to flood the server's memory and the page.",
+    expect: "LIMIT_EXCEEDED: output is cut at 64 KB and the run is killed.",
+    code: `print("x" * 1_000_000)`,
+  },
+  "Run a shell": {
+    tries: "Starts a real shell from Python. A missing 'bash tool' doesn't stop this: Python can always do it.",
+    expect: "It works, but only inside the container: user 'nobody', the container's own hostname and filesystem, nothing from the host.",
+    code: `import subprocess
+# Python can always start a shell. It only ever sees the container.
+print(subprocess.run(["sh", "-c", "id; hostname; ls /"], capture_output=True, text=True).stdout)`,
+  },
+};
+
+const $ = (id) => document.getElementById(id);
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v; else node.setAttribute(k, v);
+  }
+  for (const child of children) {
+    if (child == null) continue;
+    node.append(typeof child === "string" ? document.createTextNode(child) : child);
+  }
+  return node;
+}
+
+const TONE = {
+  OK: "ok", COMPLETED: "ok", CODE: "ok", DIRECT: "ok",
+  ERROR: "bad", REFUSED: "bad", MODEL_ERROR: "bad",
+  TIMEOUT: "warn", LIMIT_EXCEEDED: "warn", ITERATION_LIMIT: "warn", DEADLINE_EXCEEDED: "warn",
+};
+const badge = (text, prefix = "") => el("span", { class: "badge " + (TONE[text] || "") }, prefix + text);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// ---------- Status ----------
+function setPill(id, tone, text) {
+  $(id).className = "pill " + tone;
+  $(id).lastElementChild.textContent = text;
+}
+async function loadStatus() {
+  let status;
+  try {
+    const res = await fetch("/status");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    status = await res.json();
+    if (!status.sandbox || !status.agent) throw new Error("unexpected reply");
+  } catch (e) {
+    const reachable = e instanceof Error && e.message.startsWith("HTTP");
+    setPill("st-sandbox", "bad", reachable ? `Status unavailable (${e.message}): restart the app` : "App not reachable");
+    setPill("st-agent", "bad", "Agent: unknown");
+    setTimeout(loadStatus, 5000);
+    return;
+  }
+  const s = status.sandbox, a = status.agent, l = s.limits;
+  const mem = l.memory.replace(/m$/i, " MB"), out = Math.round(l.outputBytes / 1024) + " KB output";
+  setPill("st-sandbox", s.state === "READY" ? "ok" : s.state === "STARTING" ? "warn" : "bad",
+    s.state === "READY" ? `Sandbox ready · ${s.runtime} · ${s.maxConcurrent} slots` : `Sandbox: ${s.message}`);
+  setPill("st-agent", a.enabled ? "ok" : "warn", a.enabled ? `Agent on · ${a.model}` : "Agent off · no API key");
+  $("exec-hint").textContent = `Python 3.12, standard library only. Limits: no network, ${l.timeoutSeconds} s, ${mem}, `
+    + `${l.cpus} CPU, ${l.pids} processes, ${out}.`;
+  $("agent-off").hidden = a.enabled;
+  if (!a.enabled) {
+    $("agent-off").replaceChildren(el("p", {}, "The agent is off: start the app with ANTHROPIC_API_KEY set (see the README). "
+      + "The sandbox works without it: try “Exec in sandbox directly”."));
+  }
+  setTimeout(loadStatus, s.state === "READY" ? 15000 : 2000);
+}
+
+// ---------- Rendering ----------
+function prettyJson(value) {
+  if (value == null) return "(none)";
+  try { return JSON.stringify(typeof value === "string" ? JSON.parse(value) : value, null, 2); }
+  catch { return String(value); }
+}
+const raw = (title, value) => el("details", { class: "raw" }, el("summary", {}, title), el("pre", {}, prettyJson(value)));
+
+function renderExecution(r) {
+  const parts = [el("div", { class: "exec-head" }, badge(r.status),
+    el("span", { class: "grow" }, "exit code " + (r.exitCode ?? "none (killed)")),
+    el("span", { class: "muted" }, r.durationMs + " ms"))];
+  if (r.stdout) parts.push(el("div", { class: "label" }, "stdout"), el("pre", {}, r.stdout));
+  if (r.stderr) parts.push(el("div", { class: "label" }, "stderr"), el("pre", {}, r.stderr));
+  if (!r.stdout && !r.stderr) parts.push(el("pre", {}, "(no output)"));
+  if (r.truncated) parts.push(el("div", { class: "err" }, "Output cut at the limit; the run was killed."));
+  return parts;
+}
+
+// What one raw model response did, in words, read from its JSON.
+function describeCall(rawResponse) {
+  try {
+    const m = JSON.parse(rawResponse);
+    if (m.type === "error" || m.error) return { what: "API error: " + ((m.error && m.error.message) || "see the raw reply"), tokens: "" };
+    const tools = (m.content || []).filter(b => b.type === "tool_use").map(b => b.name);
+    let what;
+    if (m.stop_reason === "refusal") what = "Declined for safety reasons";
+    else if (tools.includes("refuse")) what = "Called refuse: declines the task";
+    else if (tools.length) what = `Asked to run ${tools.join(" and ")}`;
+    else if (m.stop_reason === "max_tokens") what = "Ran out of output tokens";
+    else what = "Wrote the final answer";
+    const tokens = m.usage ? `${m.usage.input_tokens} in / ${m.usage.output_tokens} out tokens` : "";
+    return { what, tokens };
+  } catch { return { what: "Raw reply", tokens: "" }; }
+}
+
+function renderTask(t, request) {
+  const card = el("div", { class: "card" });
+  card.append(el("div", { class: "badges" }, badge(t.status),
+    t.decision ? badge(t.decision, "decision: ") : el("span", { class: "badge" }, "no decision"),
+    el("span", { class: "badge" }, t.model)));
+  if (t.answer != null) card.append(el("p", { class: "cap" }, "Answer:"), el("p", { class: "answer" }, t.answer));
+  card.append(el("p", { class: "cap" }, "Reason:"), el("p", { class: "reason" }, t.reason));
+
+  const calls = t.modelCalls || [];
+  card.append(el("h3", {}, `Step by step: ${plural(calls.length, "model call")}, ${plural(t.trace.length, "tool call")}`));
+  const steps = el("ol", { class: "steps" });
+  const rounds = [...new Set([...calls.map(c => c.iteration), ...t.trace.map(s => s.iteration)])].sort((a, b) => a - b);
+  let n = 0;
+  for (const i of rounds) {
+    for (const c of calls.filter(c => c.iteration === i)) {
+      const d = describeCall(c.response);
+      steps.append(el("li", { class: "step model" }, el("span", { class: "dot" }, String(++n)),
+        el("div", { class: "step-card" },
+          el("div", { class: "step-head" }, el("strong", {}, `Claude, call ${i}`), el("span", { class: "what grow" }, d.what),
+            el("span", { class: "muted" }, d.tokens)),
+          raw("Sent to Claude: raw JSON request (system prompt, tools, conversation so far)", c.request),
+          raw("Claude's reply: raw JSON", c.response))));
+    }
+    for (const s of t.trace.filter(s => s.iteration === i)) {
+      const body = [el("div", { class: "step-head" }, el("strong", {}, s.tool),
+        el("span", { class: "what grow" }, s.result ? "Run by our app in a fresh container" : "Not run"))];
+      if (s.code != null) body.push(el("div", { class: "label" }, "code"), el("pre", {}, s.code));
+      if (s.result) body.push(...renderExecution(s.result));
+      if (s.error) body.push(el("div", { class: "err" }, "Not run: " + s.error));
+      steps.append(el("li", { class: "step run" }, el("span", { class: "dot" }, String(++n)), el("div", { class: "step-card" }, ...body)));
+      if (calls.some(c => c.iteration === i + 1)) {
+        steps.append(el("li", { class: "back" }, "↩ the result goes back to Claude as a tool_result in the next call"));
+      }
+    }
+  }
+  card.append(steps);
+  card.append(el("h3", {}, "Raw HTTP of our own API"),
+    el("div", { class: "http" }, raw("Request: POST /tasks", request), raw("Response: 200, JSON", t)));
+  return card;
+}
+
+function renderExec(r, request) {
+  return el("div", { class: "card" },
+    el("div", { class: "step-card" }, ...renderExecution(r)),
+    el("h3", {}, "Raw HTTP of our own API"),
+    el("div", { class: "http" }, raw("Request: POST /executions", request), raw("Response: 200, JSON", r)));
+}
+
+function renderError(status, body) {
+  return el("div", { class: "card" }, el("div", { class: "badges" }, el("span", { class: "badge bad" }, "HTTP " + status)),
+    el("p", {}, (body && body.message) || "Request failed."));
+}
+
+async function post(path, payload) {
+  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  let body = null;
+  try { body = await res.json(); } catch { /* not JSON */ }
+  return { ok: res.ok, status: res.status, body };
+}
+
+function ticking(labelId, text) {
+  const start = Date.now();
+  const tick = () => { $(labelId).textContent = `${text} ${Math.round((Date.now() - start) / 1000)} s`; };
+  tick();
+  const timer = setInterval(tick, 1000);
+  return () => { clearInterval(timer); $(labelId).textContent = ""; };
+}
+
+// ---------- Actions ----------
+async function run(button, label, mode, path, request, render) {
+  $(button).disabled = true;
+  const stop = ticking(label, mode === "task" ? "Working… (up to 120 s)" : "Running…");
+  $("result").replaceChildren();
+  try {
+    const r = await post(path, request);
+    if (r.ok) {
+      $("result").replaceChildren(render(r.body, request));
+    } else {
+      $("result").replaceChildren(renderError(r.status, r.body));
+    }
+  } catch (e) {
+    $("result").replaceChildren(renderError("-", { message: String(e) }));
+  } finally {
+    $(button).disabled = false;
+    stop();
+  }
+}
+function runTask() {
+  const prompt = $("prompt").value.trim();
+  if (prompt) run("run-task", "task-status", "task", "/tasks", { prompt }, renderTask);
+}
+function runExec() {
+  run("run-exec", "exec-status", "exec", "/executions", { code: $("code").value }, renderExec);
+}
+
+function selectTab(name) {
+  for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+  $("tab-task").hidden = name !== "task";
+  $("tab-exec").hidden = name !== "exec";
+  $("result").replaceChildren();
+}
+
+for (const b of document.querySelectorAll(".seg button")) b.addEventListener("click", () => selectTab(b.dataset.tab));
+for (const text of EXAMPLES) {
+  const chip = el("button", { class: "chip", type: "button" }, text);
+  chip.addEventListener("click", () => { $("prompt").value = text; runTask(); });
+  $("examples").append(chip);
+}
+for (const [label, snippet] of Object.entries(SNIPPETS)) {
+  const chip = el("button", { class: "chip", type: "button", title: snippet.tries }, label);
+  chip.addEventListener("click", () => {
+    for (const c of document.querySelectorAll("#snippets .chip")) c.classList.toggle("active", c === chip);
+    $("code").value = snippet.code;
+    $("snippet-info").replaceChildren(el("p", {}, el("strong", {}, "Tries: "), snippet.tries),
+      el("p", {}, el("strong", {}, "Expect: "), snippet.expect));
+    $("snippet-info").hidden = false;
+    runExec();
+  });
+  $("snippets").append(chip);
+}
+$("code").addEventListener("input", () => {
+  $("snippet-info").hidden = true;
+  for (const c of document.querySelectorAll("#snippets .chip")) c.classList.remove("active");
+});
+$("run-task").addEventListener("click", runTask);
+$("run-exec").addEventListener("click", runExec);
+$("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) runTask(); });
+$("code").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) runExec(); });
+window.sandboxUi = { renderTask };
+loadStatus();
+}
+</script>
+</body>
+</html>
