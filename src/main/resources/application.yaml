@@ -1,0 +1,34 @@
+spring:
+  application:
+    name: agent-sandbox
+  threads:
+    virtual:
+      enabled: true
+
+sandbox:
+  # Container CLI to call: podman (recommended, rootless) or docker.
+  runtime: podman
+  image: docker.io/library/python:3.12-slim
+  # Label put on every container. On startup, leftovers with this label are removed.
+  # Run one app instance per label.
+  instance: default
+  timeout: 10s
+  memory: 256m
+  cpus: "0.5"
+  pids-limit: 64
+  tmpfs-size: 16m
+  output-limit-bytes: 65536
+  code-limit-bytes: 20480
+  max-concurrent: 4
+  queue-timeout: 30s
+  # After a failed start, how long to wait before checking the container runtime again.
+  recheck-after: 10s
+
+agent:
+  # Claude model id. The real agent is used only when ANTHROPIC_API_KEY is set;
+  # otherwise the agent (POST /tasks) is off and only the sandbox works.
+  model: claude-haiku-5-5
+  max-iterations: 5
+  deadline: 120s
+  # Output cap per model response: bounds the cost of one runaway reply.
+  max-tokens: 2048
